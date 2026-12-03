@@ -47,6 +47,9 @@
         .check { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 700; color: #9f2d2d; }
         .check input { width: 22px; height: 22px; margin: 0; }
         .disabled { opacity: 0.45; }
+        select { width: 100%; box-sizing: border-box; border: 1px solid #ccd6e2; border-radius: 10px;
+            padding: 12px; font-size: 16px; background: #fff; }
+        .hidden { display: none; }
     </style>
 </head>
 <body>
@@ -56,8 +59,14 @@
 
     <div class="card">
         <label class="check"><input id="sell-now" type="checkbox"> 지금 당장 팔기</label>
-        <div class="hint" id="sell-now-hint">체크하면 <b>이 인스턴스에서만</b> 다음 시세가 오는 즉시 보유 전량을 매도합니다
-            (60초 안에 시세가 없으면 취소). 수익률 입력은 쓰지 않습니다.</div>
+        <div class="hint" id="sell-now-hint">체크하고 확인하면 바로 팔지 않고, 그 계좌의 서비스가 <b>현재 수익률과 함께
+            [팔기]/[취소]</b>를 묻습니다. [팔기]를 누르면 다음 시세에 보유 전량을 매도합니다. 수익률 입력은 쓰지 않습니다.</div>
+    </div>
+
+    <div class="card hidden" id="target-card">
+        <div class="label">팔 서비스(계좌)</div>
+        <select id="target"></select>
+        <div class="hint">고른 서비스의 보유 종목이 아래 목록에 나옵니다.</div>
     </div>
 
     <div class="card" id="pct-card">
@@ -68,7 +77,7 @@
     </div>
 
     <div class="card">
-        <div class="label">관리 중인 국장 종목</div>
+        <div class="label" id="list-label">관리 중인 국장 종목</div>
         <ul id="item-list"></ul>
         <div class="selected" id="selected"></div>
     </div>
@@ -96,6 +105,8 @@
         let selected = null;
         let canBroadcast = true;  // 메인 인스턴스 여부(매도% 전 인스턴스 적용 가능)
         let canSellNow = true;    // 이 인스턴스 자동 매도 활성 여부(지금 당장 팔기 가능)
+        let targets = null;       // 메인 폼: [{name, label, rows:[{iscd,name,qty}]}] — 없으면 이 인스턴스만
+        const targetEl = document.getElementById("target");
 
         const iscdEl = document.getElementById("iscd");
         const pctEl = document.getElementById("pct");
@@ -110,10 +121,43 @@
             pctEl.disabled = sellNow;
             document.getElementById("pct-card").classList.toggle("disabled", sellNow);
             submitEl.classList.toggle("danger", sellNow);
-            submitEl.textContent = sellNow ? "확인 — 이 인스턴스에서 지금 팔기" : "확인 — 전 인스턴스에 적용";
+            submitEl.textContent = sellNow ? "확인 — 팔기 전 수익률 확인 요청" : "확인 — 전 인스턴스에 적용";
+            document.getElementById("target-card").classList.toggle("hidden", !(sellNow && targets));
             warnEl.textContent = "";
+            selected = null;
+            selectedEl.textContent = "";
+            renderList();
         }
         sellNowEl.addEventListener("change", applyMode);
+        targetEl.addEventListener("change", () => { selected = null; selectedEl.textContent = ""; renderList(); });
+
+        function currentTarget() {
+            if (!targets) return null;
+            return targets.find(t => t.name === targetEl.value) || null;
+        }
+
+        // 목록: 지금 팔기 + 서비스 선택(메인)이면 그 서비스의 보유 종목, 아니면 관리 종목.
+        function visibleRows() {
+            if (sellNowEl.checked && targets) {
+                const t = currentTarget();
+                return t ? (t.rows || []) : null;
+            }
+            return rows;
+        }
+
+        function fillTargets() {
+            targetEl.innerHTML = "";
+            const none = document.createElement("option");
+            none.value = "";
+            none.textContent = "선택 안 함";
+            targetEl.appendChild(none);
+            targets.forEach(t => {
+                const opt = document.createElement("option");
+                opt.value = t.name;
+                opt.textContent = (t.label || t.name) + " · 보유 " + (t.rows || []).length + "종목";
+                targetEl.appendChild(opt);
+            });
+        }
 
         // 봇이 실은 ?data= 페이로드 복원(services/webapp_payload.py encode_payload와 대응).
         async function decodePayload(raw) {
@@ -135,6 +179,10 @@
                     rows = parsed.rows;
                     // 구버전 봇은 두 키가 없다 — 없으면 기존 동작(적용 가능)으로 둔다.
                     if (parsed.can_broadcast === false) canBroadcast = false;
+                    if (Array.isArray(parsed.instances) && parsed.instances.length > 0) {
+                        targets = parsed.instances;
+                        fillTargets();
+                    }
                     if (parsed.can_sell_now === false) {
                         canSellNow = false;
                         sellNowEl.disabled = true;
@@ -151,17 +199,22 @@
         function renderList() {
             const listEl = document.getElementById("item-list");
             listEl.innerHTML = "";
-            if (rows.length === 0) {
+            const shown = visibleRows();
+            const holdings = sellNowEl.checked && targets;
+            document.getElementById("list-label").textContent = holdings ? "고른 서비스의 보유 국장 종목" : "관리 중인 국장 종목";
+            if (shown === null || shown.length === 0) {
                 const li = document.createElement("li");
                 li.className = "empty";
-                li.textContent = "관리 중인 국장 종목이 없습니다. 아래 종목코드를 직접 입력하세요.";
+                li.textContent = shown === null ? "먼저 위에서 팔 서비스를 고르세요."
+                    : (holdings ? "이 서비스는 보유 중인 국장 종목이 없습니다." : "관리 중인 국장 종목이 없습니다. 아래 종목코드를 직접 입력하세요.");
                 listEl.appendChild(li);
                 return;
             }
-            rows.forEach(item => {
+            shown.forEach(item => {
                 const li = document.createElement("li");
+                const qty = item.qty ? ` · 보유 ${Number(item.qty).toLocaleString()}주` : "";
                 li.innerHTML = `<div class="name">${item.name || item.iscd}</div>` +
-                    `<div class="meta">${item.iscd}</div>`;
+                    `<div class="meta">${item.iscd}${qty}</div>`;
                 if (selected && selected.iscd === item.iscd) li.classList.add("active");
                 li.addEventListener("click", () => {
                     selected = item;
@@ -206,10 +259,15 @@
                     warnEl.textContent = "이 인스턴스는 지금 당장 팔기를 쓸 수 없습니다.";
                     return;
                 }
-                const label = (name || iscd) + " (" + iscd + ")";
-                tg.showConfirm(label + " 보유 전량을 지금 팔까요?\n(이 인스턴스만 · 다음 시세에 지정가 매도)", ok => {
-                    if (ok) tg.sendData(JSON.stringify({ action: "reduce_sell_submit", iscd, name, sell_now: true }));
-                });
+                const payload = { action: "reduce_sell_submit", iscd, name, sell_now: true };
+                if (targets) {
+                    if (!targetEl.value) {
+                        warnEl.textContent = "팔 서비스(계좌)를 먼저 고르세요.";
+                        return;
+                    }
+                    payload.instance = targetEl.value;
+                }
+                tg.sendData(JSON.stringify(payload));
                 return;
             }
 
