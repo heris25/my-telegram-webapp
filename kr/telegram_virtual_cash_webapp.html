@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>옵션</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        body { font-family: sans-serif; margin: 0; padding: 16px; background: #f6f8fb; color: #1c2430; }
+        h2 { margin: 0 0 6px; }
+        .muted { color: #697789; font-size: 13px; margin-bottom: 12px; }
+        .card { background: #fff; border: 1px solid #d9e0e8; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+        .label { font-size: 13px; font-weight: 700; color: #4a5a6d; margin-bottom: 6px; }
+
+        .status-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 15px; border-bottom: 1px solid #edf1f5; }
+        .status-row:last-child { border-bottom: none; }
+        .status-row .key { color: #617184; }
+        .status-row .val { font-weight: 700; }
+        .real-cash { font-size: 13px; color: #617184; margin-top: 8px; }
+
+        .switch-row { display: flex; justify-content: space-between; align-items: center; }
+        .switch-row .title { font-size: 16px; font-weight: 700; }
+        .switch { position: relative; width: 52px; height: 30px; flex: none; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; inset: 0; background: #c3ccd7; border-radius: 30px; transition: .2s; }
+        .slider:before { content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+        .switch input:checked + .slider { background: #2f7fd1; }
+        .switch input:checked + .slider:before { transform: translateX(22px); }
+
+        input[type=text] {
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid #ccd6e2;
+            border-radius: 10px;
+            padding: 12px;
+            font-size: 16px;
+        }
+        input[type=text]:focus { outline: none; border-color: #7db4e8; }
+        .hint { font-size: 12px; color: #8494a6; margin-top: 6px; }
+        .preview { font-size: 13px; color: #14538f; margin-top: 8px; min-height: 16px; }
+
+        .check-row { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
+        .check-row input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; }
+
+        #submit {
+            width: 100%;
+            border: none;
+            border-radius: 10px;
+            padding: 14px;
+            font-size: 16px;
+            font-weight: 700;
+            color: #fff;
+            background: linear-gradient(120deg, #1257a0, #2f7fd1);
+        }
+        .section { font-size: 15px; font-weight: 700; color: #1c2430; margin: 18px 0 8px; }
+        .warn { color: #9f2d2d; font-size: 13px; min-height: 18px; margin-top: 8px; }
+
+        /* 전 인스턴스(메인 인스턴스) 화면: 대상 탭 + 전체 요약 */
+        .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+        .tab { border: 1px solid #ccd6e2; background: #fff; border-radius: 16px; padding: 7px 12px; font-size: 14px; color: #34465c; }
+        .tab.active { background: #2f7fd1; border-color: #2f7fd1; color: #fff; font-weight: 700; }
+        .sum-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .sum-table th, .sum-table td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #edf1f5; vertical-align: top; }
+        .sum-table th { color: #617184; font-weight: 600; }
+        .sum-err { color: #9f2d2d; }
+        .select-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+        .select-row .title { font-size: 15px; font-weight: 700; }
+        select { border: 1px solid #ccd6e2; border-radius: 8px; padding: 8px; font-size: 15px; background: #fff; }
+    </style>
+</head>
+<body>
+    <h2>⚙️ 옵션</h2>
+    <div class="muted">자동 매수 옵션입니다. 값을 고르고 [적용]을 누르면 한 번에 반영됩니다.</div>
+
+    <!-- 메인 인스턴스: 대상 탭(전체 / 인스턴스별). 페이로드에 instances가 있을 때만 보인다. -->
+    <div id="tabs" class="tabs" style="display:none"></div>
+
+    <div id="all-section" style="display:none">
+        <div class="card">
+            <div class="label">인스턴스별 현재 값 <span id="all-as-of"></span></div>
+            <table class="sum-table">
+                <thead><tr><th>인스턴스</th><th>가상잔고</th><th>매수 제한</th></tr></thead>
+                <tbody id="sum-body"></tbody>
+            </table>
+        </div>
+        <div class="muted">고른 항목만 <b>모든 인스턴스</b>에 적용합니다. "그대로 둠"인 항목은 인스턴스마다의 값을 유지합니다.</div>
+        <div class="card select-row">
+            <span class="title">가상잔고 사용</span>
+            <select id="all-enabled"><option value="">그대로 둠</option><option value="on">켜기</option><option value="off">끄기</option></select>
+        </div>
+        <div class="card">
+            <div class="label">설정 금액(원) — 비우면 그대로 둠</div>
+            <input id="all-target" type="text" inputmode="numeric" placeholder="예: 1000000 · 100만" autocomplete="off">
+            <div class="preview" id="all-preview"></div>
+        </div>
+        <div class="card">
+            <label class="check-row">
+                <input id="all-apply-balance" type="checkbox">
+                <span>각 인스턴스의 가상 잔고를 설정 금액으로 덮어쓰기
+                    <div class="hint">위 금액을 비우면 인스턴스마다 자기 설정 금액으로 덮어씁니다.</div>
+                </span>
+            </label>
+        </div>
+        <div class="card select-row">
+            <span class="title">🔒 계좌 매수 잠금</span>
+            <select id="all-block-all-buy"><option value="">그대로 둠</option><option value="on">잠금</option><option value="off">해제</option></select>
+        </div>
+        <div class="card select-row">
+            <span class="title">0주 종목 신규 매수</span>
+            <select id="all-block-new-entry"><option value="">그대로 둠</option><option value="on">차단</option><option value="off">허용</option></select>
+        </div>
+    </div>
+
+    <div id="single-section">
+    <div class="section">🪙 가상잔고 <span class="hint">(자동 매수 투입 한도 · 실계좌 잔고와 따로 관리)</span></div>
+
+    <div class="card">
+        <div class="label">현재 상태 <span id="as-of"></span></div>
+        <div class="status-row"><span class="key">사용</span><span class="val" id="cur-enabled">-</span></div>
+        <div class="status-row"><span class="key">설정 금액</span><span class="val" id="cur-target">-</span></div>
+        <div class="status-row"><span class="key">현재 가상 잔고</span><span class="val" id="cur-balance">-</span></div>
+        <div class="status-row"><span class="key">정산 대기</span><span class="val" id="cur-reserved">-</span></div>
+        <div class="real-cash" id="real-cash"></div>
+    </div>
+
+    <div class="card">
+        <div class="switch-row">
+            <span class="title">가상잔고 사용</span>
+            <label class="switch"><input id="enabled" type="checkbox"><span class="slider"></span></label>
+        </div>
+        <div class="hint">끄면 자동 매수가 실계좌 주문가능현금만 보고 삽니다.</div>
+    </div>
+
+    <div class="card">
+        <div class="label">설정 금액(원)</div>
+        <input id="target" type="text" inputmode="numeric" placeholder="예: 1000000 · 1,000,000 · 100만" autocomplete="off">
+        <div class="preview" id="preview"></div>
+    </div>
+
+    <div class="card">
+        <label class="check-row">
+            <input id="apply-balance" type="checkbox">
+            <span>현재 가상 잔고를 설정 금액으로 덮어쓰기
+                <div class="hint">정산 대기 매수는 그대로 두고, 안 사지면 나중에 더해 돌아옵니다.
+                    체크하지 않으면 설정 금액만 저장하고 잔고는 그대로입니다.</div>
+            </span>
+        </label>
+    </div>
+
+    <div id="entry-section" style="display:none">
+        <div class="section">🛒 매수 제한</div>
+        <div class="card" id="lock-card" style="display:none">
+            <div class="switch-row">
+                <span class="title">🔒 계좌 매수 잠금(매도만 허용)</span>
+                <label class="switch"><input id="block-all-buy" type="checkbox"><span class="slider"></span></label>
+            </div>
+            <div class="hint">켜면 이 계좌는 자동·수동(텔레그램) 매수를 모두 하지 않고, 보유 종목의
+                자동·수동 매도만 합니다. 아래 0주 차단보다 우선합니다(재시작해도 유지).</div>
+        </div>
+        <div class="card">
+            <div class="switch-row">
+                <span class="title">보유 0주 종목 신규 매수 차단</span>
+                <label class="switch"><input id="block-new-entry" type="checkbox"><span class="slider"></span></label>
+            </div>
+            <div class="hint">켜면 보유가 없는 관리 종목은 자동 매수하지 않고, 이미 보유한 종목의
+                물타기·추가 매수만 합니다(가상잔고 사용 여부와 무관 · 재시작해도 유지).</div>
+        </div>
+    </div>
+    </div>
+
+    <button id="submit">적용</button>
+    <div class="warn" id="warn"></div>
+
+    <script>
+        // 텔레그램 밖(일반 브라우저)에서 열어도 입력 검증은 동작하도록 스텁으로 대체한다.
+        const tg = (window.Telegram && window.Telegram.WebApp) || {
+            ready() {}, expand() {},
+            sendData(data) { document.getElementById("warn").textContent = "텔레그램 밖에서 열려 전송하지 않았습니다: " + data; },
+        };
+        tg.ready();
+        tg.expand();
+
+        const MAX_TARGET = 1000000000000;  // services/telegram_virtual_cash_flow.py MAX_TARGET과 같게
+        const enabledEl = document.getElementById("enabled");
+        const targetEl = document.getElementById("target");
+        const applyEl = document.getElementById("apply-balance");
+        const blockEl = document.getElementById("block-new-entry");
+        let hasBlockOption = false;
+        const lockEl = document.getElementById("block-all-buy");
+        let hasLockOption = false;
+        const previewEl = document.getElementById("preview");
+        const warnEl = document.getElementById("warn");
+        let loaded = false;
+
+        const won = n => Number(n).toLocaleString("ko-KR") + "원";
+
+        // 봇이 실은 ?data= 페이로드 복원(services/webapp_payload.py encode_payload와 대응).
+        async function decodePayload(raw) {
+            if (raw.startsWith('{')) return JSON.parse(raw);
+            const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+            return JSON.parse(await new Response(stream).text());
+        }
+
+        // "1,000,000"·"1000000원"·"100만" → 원 단위 정수(무효면 null).
+        function parseAmount(text) {
+            const cleaned = (text || "").replace(/[,\s원]/g, "");
+            const m = cleaned.match(/^(\d+)(만)?$/);
+            if (!m) return null;
+            const value = Number(m[1]) * (m[2] ? 10000 : 1);
+            return Number.isSafeInteger(value) ? value : null;
+        }
+
+        function renderPreview() {
+            const raw = targetEl.value.trim();
+            const amount = parseAmount(raw);
+            previewEl.textContent = !raw ? "" : (amount === null ? "숫자로 입력하세요" : "= " + won(amount));
+        }
+
+        // 전 인스턴스 모드(메인 인스턴스): instances 배열 + 현재 탭("*" = 전체).
+        let multi = null;
+        let selected = "*";
+
+        // 한 인스턴스(또는 단일 모드 페이로드)의 값으로 개별 화면을 채운다.
+        function fillSingle(p) {
+            document.getElementById("cur-enabled").textContent = p.error ? p.error : (p.enabled ? "사용 중" : "미사용");
+            document.getElementById("cur-target").textContent = p.target > 0 ? won(p.target) : "미설정";
+            document.getElementById("cur-balance").textContent = won(p.balance || 0);
+            document.getElementById("cur-reserved").textContent =
+                p.reserved_count ? won(p.reserved_total) + " (" + p.reserved_count + "건)" : "없음";
+            document.getElementById("real-cash").textContent = p.real_cash || "";
+            enabledEl.checked = !!p.enabled;
+            applyEl.checked = false;
+            hasBlockOption = typeof p.block_new_entry === "boolean";
+            if (hasBlockOption) blockEl.checked = p.block_new_entry;
+            document.getElementById("entry-section").style.display = hasBlockOption ? "" : "none";
+            hasLockOption = typeof p.block_all_buy === "boolean";
+            if (hasLockOption) lockEl.checked = p.block_all_buy;
+            document.getElementById("lock-card").style.display = hasLockOption ? "" : "none";
+            targetEl.value = p.target > 0 ? Number(p.target).toLocaleString("ko-KR") : "";
+            renderPreview();
+        }
+
+        function renderSummary() {
+            const body = document.getElementById("sum-body");
+            body.innerHTML = "";
+            multi.forEach(it => {
+                const tr = document.createElement("tr");
+                const cash = it.error ? '<span class="sum-err">' + it.error + "</span>"
+                    : (it.enabled ? "사용 · " + won(it.balance) + " / " + (it.target > 0 ? won(it.target) : "미설정") : "미사용");
+                const limits = [it.block_all_buy ? "🔒 잠금" : "", it.block_new_entry ? "0주 차단" : ""].filter(Boolean).join(" · ") || "없음";
+                const name = document.createElement("td");
+                name.textContent = it.label;
+                tr.appendChild(name);
+                tr.insertAdjacentHTML("beforeend", "<td>" + cash + "</td><td>" + limits + "</td>");
+                body.appendChild(tr);
+            });
+        }
+
+        function selectTab(name) {
+            selected = name;
+            document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.name === name));
+            const all = name === "*";
+            document.getElementById("all-section").style.display = all ? "" : "none";
+            document.getElementById("single-section").style.display = all ? "none" : "";
+            warnEl.textContent = "";
+            if (!all) fillSingle(multi.find(it => it.name === name));
+        }
+
+        function renderTabs() {
+            const tabs = document.getElementById("tabs");
+            const items = [{ name: "*", label: "전체" }].concat(multi);
+            items.forEach(it => {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.className = "tab";
+                b.dataset.name = it.name;
+                b.textContent = it.label;
+                b.addEventListener("click", () => selectTab(it.name));
+                tabs.appendChild(b);
+            });
+            tabs.style.display = "";
+        }
+
+        (async function load() {
+            try {
+                const raw = new URLSearchParams(window.location.search).get("data");
+                if (!raw) throw new Error("상태 데이터가 없습니다");
+                const p = await decodePayload(raw);
+                if (!p || p.action !== "virtual_cash_form") throw new Error("옵션 데이터가 아닙니다");
+                const asOf = p.as_of ? "(" + p.as_of + " 기준)" : "";
+                document.getElementById("as-of").textContent = asOf;
+                if (Array.isArray(p.instances)) {
+                    if (!p.instances.length) throw new Error("인스턴스 목록이 비어 있습니다");
+                    multi = p.instances;
+                    document.getElementById("all-as-of").textContent = asOf;
+                    renderSummary();
+                    renderTabs();
+                    selectTab("*");
+                } else {
+                    fillSingle(p);
+                }
+                loaded = true;
+            } catch (e) {
+                warnEl.textContent = "현재 상태를 읽지 못했습니다(하단 버튼을 다시 눌러 여세요): " + e.message;
+            }
+        })();
+
+        targetEl.addEventListener("input", renderPreview);
+        const allTargetEl = document.getElementById("all-target");
+        allTargetEl.addEventListener("input", () => {
+            const raw = allTargetEl.value.trim();
+            const amount = parseAmount(raw);
+            document.getElementById("all-preview").textContent =
+                !raw ? "" : (amount === null ? "숫자로 입력하세요" : "= " + won(amount));
+        });
+
+        // 개별 화면 입력 → 변경 항목(전부). 잘못된 값이면 경고를 띄우고 null.
+        function singleChanges() {
+            const raw = targetEl.value.trim();
+            const target = raw ? parseAmount(raw) : 0;
+            if (target === null || target > MAX_TARGET) {
+                warnEl.textContent = "설정 금액을 올바른 숫자로 입력하세요: " + raw;
+                return null;
+            }
+            if (applyEl.checked && target <= 0) {
+                warnEl.textContent = "잔고를 덮어쓰려면 설정 금액이 1원 이상이어야 합니다.";
+                return null;
+            }
+            const changes = { enabled: enabledEl.checked, target, apply_balance: applyEl.checked };
+            if (hasBlockOption) changes.block_new_entry = blockEl.checked;
+            if (hasLockOption) changes.block_all_buy = lockEl.checked;
+            return changes;
+        }
+
+        // 전체 화면 입력 → 고른 항목만. 아무것도 안 골랐거나 잘못된 값이면 null.
+        function allChanges() {
+            const changes = {};
+            const pick = (id, key) => {
+                const v = document.getElementById(id).value;
+                if (v) changes[key] = v === "on";
+            };
+            pick("all-enabled", "enabled");
+            pick("all-block-all-buy", "block_all_buy");
+            pick("all-block-new-entry", "block_new_entry");
+            const raw = allTargetEl.value.trim();
+            if (raw) {
+                const target = parseAmount(raw);
+                if (target === null || target > MAX_TARGET) {
+                    warnEl.textContent = "설정 금액을 올바른 숫자로 입력하세요: " + raw;
+                    return null;
+                }
+                changes.target = target;
+            }
+            if (document.getElementById("all-apply-balance").checked) {
+                if (changes.target !== undefined && changes.target <= 0) {
+                    warnEl.textContent = "잔고를 덮어쓰려면 설정 금액이 1원 이상이어야 합니다.";
+                    return null;
+                }
+                changes.apply_balance = true;
+            }
+            if (!Object.keys(changes).length) {
+                warnEl.textContent = "바꿀 항목을 하나 이상 고르세요(전체 적용).";
+                return null;
+            }
+            return changes;
+        }
+
+        // 적용: 잘못된 값이면 에러만 보여주고 보내지 않는다(값을 고치거나 닫기).
+        document.getElementById("submit").addEventListener("click", () => {
+            warnEl.textContent = "";
+            if (!loaded) {
+                warnEl.textContent = "현재 상태를 읽지 못해 적용할 수 없습니다. 하단 버튼을 다시 눌러 여세요.";
+                return;
+            }
+            if (multi) {
+                const changes = selected === "*" ? allChanges() : singleChanges();
+                if (!changes) return;
+                tg.sendData(JSON.stringify({ action: "virtual_cash_multi_submit", instance: selected, changes }));
+                return;
+            }
+            const changes = singleChanges();
+            if (!changes) return;
+            tg.sendData(JSON.stringify(Object.assign({ action: "virtual_cash_submit" }, changes)));
+        });
+    </script>
+</body>
+</html>
